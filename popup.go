@@ -29,7 +29,7 @@ const (
 	popupW            = 128
 	popupH            = 34
 	popupTimerID      = 1
-	popupLifeMs       = 6000
+	popupLifeMs       = 5000
 	WM_APP_SHOW_POPUP = WM_APP + 10
 	WM_APP_HIDE_POPUP = WM_APP + 11
 )
@@ -169,7 +169,8 @@ func showPopupNearCursor() {
 	popupVisible = true
 	animMove(popupHWND, x, y+8, y, popupW, popupH, 170)
 	startSelectionTracking()
-	// Без автоскрытия: плашка остаётся на месте, пока не кликнут в другом месте
+	// Автоскрытие через 5 с (повторный показ сбрасывает таймер)
+	SetTimer(popupHWND, popupTimerID, popupLifeMs)
 }
 
 func hidePopup() {
