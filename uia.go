@@ -1,0 +1,189 @@
+//go:build windows
+
+package main
+
+import (
+	"runtime"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+	"unsafe"
+)
+
+// Слежение плашки за выделенным текстом через UI Automation (системный интерфейс доступности).
+// Запросы идут в отдельном потоке: зависшее приложение не блокирует окна NanoLingo.
+// Если приложение не отдаёт координаты выделения, плашка остаётся на месте.
+
+const (
+	WM_APP_MOVE_POPUP   = WM_APP + 13
+	uiaTextPatternID    = 10014
+	coinitMultithreaded = 0x0
+	clsctxInprocServer  = 0x1
+)
+
+var (
+	ole32                     = syscall.NewLazyDLL("ole32.dll")
+	oleaut32                  = syscall.NewLazyDLL("oleaut32.dll")
+	procCoInitializeEx        = ole32.NewProc("CoInitializeEx")
+	procCoCreateInstance      = ole32.NewProc("CoCreateInstance")
+	procSafeArrayGetLBound    = oleaut32.NewProc("SafeArrayGetLBound")
+	procSafeArrayGetUBound    = oleaut32.NewProc("SafeArrayGetUBound")
+	procSafeArrayAccessData   = oleaut32.NewProc("SafeArrayAccessData")
+	procSafeArrayUnaccessData = oleaut32.NewProc("SafeArrayUnaccessData")
+	procSafeArrayDestroy      = oleaut32.NewProc("SafeArrayDestroy")
+)
+
+type comGUID struct {
+	Data1 uint32
+	Data2 uint16
+	Data3 uint16
+	Data4 [8]byte
+}
+
+var (
+	clsidUIAutomation = comGUID{0xFF48DBA4, 0x60EF, 0x4201, [8]byte{0xAA, 0x87, 0x54, 0x10, 0x3E, 0xEF, 0x59, 0x4E}}
+	iidUIAutomation   = comGUID{0x30CBE57D, 0xD9D0, 0x452A, [8]byte{0xAB, 0x13, 0x7A, 0xC5, 0xAC, 0x48, 0x25, 0xEE}}
+	iidTextPattern    = comGUID{0x32EBA289, 0x3583, 0x42C9, [8]byte{0x9C, 0x59, 0x3B, 0x6D, 0x9A, 0x1E, 0x9B, 0x6A}}
+
+	uiaOnce  sync.Once
+	uiaReqCh = make(chan chan RECT, 1)
+	uiaBusy  int32
+	trackGen int32
+)
+
+// comCall вызывает метод COM-объекта по индексу в таблице виртуальных методов.
+func comCall(obj uintptr, index uintptr, args ...uintptr) uintptr {
+	vtbl := *(*uintptr)(unsafe.Pointer(obj))
+	fn := *(*uintptr)(unsafe.Pointer(vtbl + index*unsafe.Sizeof(uintptr(0))))
+	all := append([]uintptr{obj}, args...)
+	r, _, _ := syscall.SyscallN(fn, all...)
+	return r
+}
+
+func comFailed(hr uintptr) bool { return int32(hr) < 0 }
+
+func comRelease(obj uintptr) {
+	if obj != 0 {
+		comCall(obj, 2)
+	}
+}
+
+// uiaWorker — единственный поток, который обращается к UI Automation.
+func uiaWorker() {
+	runtime.LockOSThread()
+	procCoInitializeEx.Call(0, coinitMultithreaded)
+	var uia uintptr
+	procCoCreateInstance.Call(uintptr(unsafe.Pointer(&clsidUIAutomation)), 0, clsctxInprocServer,
+		uintptr(unsafe.Pointer(&iidUIAutomation)), uintptr(unsafe.Pointer(&uia)))
+	for resp := range uiaReqCh {
+		rc, ok := focusedSelectionRect(uia)
+		if !ok {
+			rc = RECT{}
+		}
+		resp <- rc
+		atomic.StoreInt32(&uiaBusy, 0)
+	}
+}
+
+// selectionRectUIA возвращает прямоугольник последней строки выделения (экранные координаты).
+// Если запрос не успел за timeout, возвращает ok=false.
+func selectionRectUIA(timeout time.Duration) (RECT, bool) {
+	uiaOnce.Do(func() { go uiaWorker() })
+	if !atomic.CompareAndSwapInt32(&uiaBusy, 0, 1) {
+		return RECT{}, false // предыдущий запрос ещё выполняется
+	}
+	resp := make(chan RECT, 1)
+	uiaReqCh <- resp
+	select {
+	case rc := <-resp:
+		return rc, rc.Right > rc.Left && rc.Bottom > rc.Top
+	case <-time.After(timeout):
+		return RECT{}, false
+	}
+}
+
+// focusedSelectionRect ищет выделенный текст в элементе с фокусом (вызывается из рабочего потока).
+func focusedSelectionRect(uia uintptr) (RECT, bool) {
+	if uia == 0 {
+		return RECT{}, false
+	}
+	var elem uintptr
+	if hr := comCall(uia, 8, uintptr(unsafe.Pointer(&elem))); comFailed(hr) || elem == 0 { // GetFocusedElement
+		return RECT{}, false
+	}
+	defer comRelease(elem)
+
+	var patUnk uintptr
+	if hr := comCall(elem, 16, uiaTextPatternID, uintptr(unsafe.Pointer(&patUnk))); comFailed(hr) || patUnk == 0 { // GetCurrentPattern
+		return RECT{}, false
+	}
+	defer comRelease(patUnk)
+
+	var tp uintptr
+	if hr := comCall(patUnk, 0, uintptr(unsafe.Pointer(&iidTextPattern)), uintptr(unsafe.Pointer(&tp))); comFailed(hr) || tp == 0 { // QueryInterface
+		return RECT{}, false
+	}
+	defer comRelease(tp)
+
+	var ranges uintptr
+	if hr := comCall(tp, 7, uintptr(unsafe.Pointer(&ranges))); comFailed(hr) || ranges == 0 { // GetSelection
+		return RECT{}, false
+	}
+	defer comRelease(ranges)
+
+	var n int32
+	if hr := comCall(ranges, 3, uintptr(unsafe.Pointer(&n))); comFailed(hr) || n <= 0 { // get_Length
+		return RECT{}, false
+	}
+	var rng uintptr
+	if hr := comCall(ranges, 4, 0, uintptr(unsafe.Pointer(&rng))); comFailed(hr) || rng == 0 { // GetElement
+		return RECT{}, false
+	}
+	defer comRelease(rng)
+
+	var psa uintptr
+	if hr := comCall(rng, 10, uintptr(unsafe.Pointer(&psa))); comFailed(hr) || psa == 0 { // GetBoundingRectangles
+		return RECT{}, false
+	}
+	defer procSafeArrayDestroy.Call(psa)
+
+	var lb, ub int32
+	procSafeArrayGetLBound.Call(psa, 1, uintptr(unsafe.Pointer(&lb)))
+	procSafeArrayGetUBound.Call(psa, 1, uintptr(unsafe.Pointer(&ub)))
+	count := int(ub - lb + 1)
+	if count < 4 {
+		return RECT{}, false
+	}
+	var data uintptr
+	if hr, _, _ := procSafeArrayAccessData.Call(psa, uintptr(unsafe.Pointer(&data))); int32(hr) < 0 || data == 0 {
+		return RECT{}, false
+	}
+	vals := unsafe.Slice((*float64)(unsafe.Pointer(data)), count)
+	last := (count/4 - 1) * 4 // последний прямоугольник — конец выделения: left, top, width, height
+	rc := RECT{
+		Left:   int32(vals[last]),
+		Top:    int32(vals[last+1]),
+		Right:  int32(vals[last] + vals[last+2]),
+		Bottom: int32(vals[last+1] + vals[last+3]),
+	}
+	procSafeArrayUnaccessData.Call(psa)
+	return rc, true
+}
+
+// startSelectionTracking пока плашка видна, двигает её за концом выделения.
+func startSelectionTracking() {
+	gen := atomic.AddInt32(&trackGen, 1)
+	go func() {
+		time.Sleep(250 * time.Millisecond)
+		for atomic.LoadInt32(&trackGen) == gen && popupVisible {
+			if rc, ok := selectionRectUIA(400 * time.Millisecond); ok && popupHWND != 0 {
+				x := rc.Right + 4
+				y := rc.Bottom + 6
+				packed := uintptr(uint32(x)) | uintptr(uint32(y))<<32
+				PostMessage(popupHWND, WM_APP_MOVE_POPUP, packed, 0)
+			}
+			time.Sleep(150 * time.Millisecond)
+		}
+	}()
+}

@@ -113,6 +113,15 @@ func popupWndProc(hwnd HWND, msg uint32, wParam, lParam uintptr) uintptr {
 	case WM_APP_SHOW_POPUP:
 		showPopupNearCursor()
 		return 0
+	case WM_APP_MOVE_POPUP:
+		// Двигаем плашку за выделенным текстом (координаты упакованы в wParam)
+		if popupVisible {
+			x := int32(uint32(wParam))
+			y := int32(uint32(wParam >> 32))
+			x, y = clampToWork(POINT{X: x, Y: y}, x, y, popupW, popupH)
+			SetWindowPos(hwnd, HWND_TOPMOST, x, y, popupW, popupH, SWP_NOACTIVATE|SWP_NOZORDER)
+		}
+		return 0
 	case WM_APP_HIDE_POPUP, WM_CLOSE:
 		hidePopup()
 		return 0
@@ -159,6 +168,7 @@ func showPopupNearCursor() {
 	SetWindowPos(popupHWND, HWND_TOPMOST, x, y+8, popupW, popupH, SWP_NOACTIVATE|SWP_SHOWWINDOW)
 	popupVisible = true
 	animMove(popupHWND, x, y+8, y, popupW, popupH, 170)
+	startSelectionTracking()
 	// Без автоскрытия: плашка остаётся на месте, пока не кликнут в другом месте
 }
 

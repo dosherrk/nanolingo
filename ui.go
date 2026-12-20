@@ -87,11 +87,15 @@ func createAppWindow(className, title string, proc uintptr, cw, ch int32) HWND {
 		return 0
 	}
 	setLayered(hwnd, 255)
+	// Скруглённые углы у всех окон приложения
+	SetWindowRegion(hwnd, CreateRoundRectRegion(0, 0, cw+1, ch+1, appCornerRadius, appCornerRadius))
 	SendMessage(hwnd, WM_SETICON, ICON_SMALL, uintptr(hIcon))
 	SendMessage(hwnd, WM_SETICON, ICON_BIG, uintptr(hIcon))
 	titleWindows = append(titleWindows, hwnd)
 	return hwnd
 }
+
+const appCornerRadius = 22
 
 // makeLabel — надпись, текст центрируется по вертикали относительно поля рядом.
 func makeLabel(parent HWND, text string, x, y, w, h int32, color uint32, font HFONT, bg HBRUSH) HWND {
