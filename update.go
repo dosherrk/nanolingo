@@ -22,7 +22,7 @@ import (
 // Автообновление: новые версии ищутся в GitHub Releases репозитория updateRepo.
 // Версия подставляется при сборке: go build -ldflags "-X main.appVersion=1.2.3"
 
-var appVersion = "1.0.3"
+var appVersion = "1.0.4"
 
 const (
 	updateRepo     = "dosherrk/nanolingo"
@@ -257,9 +257,15 @@ func downloadAndReplace(exeURL, shaURL string) error {
 	}
 	dbg("обновление: файл заменён, перезапуск")
 
-	// Новый процесс стартует после выхода текущего (небольшая пауза)
-	cmd := exec.Command("cmd", "/C", fmt.Sprintf("ping 127.0.0.1 -n 3 >nul & start \"\" \"%s\"", exe))
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
+	// После выхода текущей версии: запускаем новую и удаляем старый файл.
+	// Командная строка передаётся как есть (CmdLine): стандартное экранирование Go ломает кавычки для cmd.
+	script := fmt.Sprintf(`ping 127.0.0.1 -n 3 >nul & start "" "%s" & ping 127.0.0.1 -n 4 >nul & del /f /q "%s"`, exe, oldPath)
+	cmd := exec.Command("cmd")
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		HideWindow:    true,
+		CreationFlags: 0x08000000,
+		CmdLine:       `cmd /C "` + script + `"`,
+	}
 	if err := cmd.Start(); err != nil {
 		return err
 	}
