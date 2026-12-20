@@ -1,0 +1,7 @@
+# Собранные файлы (exe выкладывается в Releases)
+*.exe
+*.old.exe
+*.new.exe
+*.sha256
+*.log
+log.txt
