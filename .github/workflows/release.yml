@@ -1,0 +1,36 @@
+name: Release
+
+# Сборка и публикация релиза при пуше тега вида v1.2.3
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Build nanolingo.exe
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          GOOS=windows GOARCH=amd64 go build -ldflags "-H windowsgui -s -w -X main.appVersion=${VERSION}" -o nanolingo.exe .
+          sha256sum nanolingo.exe | awk '{print $1"  nanolingo.exe"}' > nanolingo.exe.sha256
+
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" nanolingo.exe nanolingo.exe.sha256 \
+            --title "NanoLingo ${GITHUB_REF_NAME#v}" \
+            --notes "Обновление NanoLingo. Программа предложит установить его автоматически."

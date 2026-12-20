@@ -23,6 +23,7 @@ func main() {
 	createDropdownWindow()
 	createMiniWindow()
 	createSettingsWindow()
+	createUpdateWindow()
 
 	trayAdd()
 	showMainWindow()

@@ -14,27 +14,37 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
-	"unsafe"
 )
 
 // Автообновление: новые версии ищутся в GitHub Releases репозитория updateRepo.
 // Версия подставляется при сборке: go build -ldflags "-X main.appVersion=1.2.3"
 
-var appVersion = "1.0.1"
+var appVersion = "1.0.2"
 
 const (
 	updateRepo     = "dosherrk/nanolingo"
 	updateExeName  = "nanolingo.exe"
 	updateShaName  = "nanolingo.exe.sha256"
 	updateMinBytes = 500_000
-	mbYesNo        = 0x00000004
-	mbIconQuestion = 0x00000020
-	idYes          = 6
 )
 
-var updateClient = &http.Client{Timeout: 5 * time.Minute}
+var updateClient = &http.Client{Timeout: 10 * time.Minute}
+
+// Прогресс загрузки (читается из окна обновления)
+var (
+	updDone  atomic.Int64
+	updTotal atomic.Int64
+)
+
+// Данные найденного обновления
+var (
+	updExeURL     string
+	updShaURL     string
+	updNewVersion string
+)
 
 type releaseAsset struct {
 	Name string `json:"name"`
@@ -86,7 +96,8 @@ func fetchLatestRelease() (*releaseInfo, error) {
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "NanoLingo-Updater")
-	resp, err := updateClient.Do(req)
+	client := &http.Client{Timeout: 15 * time.Second}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -101,21 +112,24 @@ func fetchLatestRelease() (*releaseInfo, error) {
 	return &rel, nil
 }
 
-// checkForUpdates ищет обновление. manual=true — сообщаем и о том, что обновлений нет или они не нашлись.
+// checkForUpdates ищет обновление. manual=true — окно показывается сразу и сообщает результат.
 // Вызывается в фоне, не из потока окон.
 func checkForUpdates(manual bool) {
+	if manual {
+		showUpdateWindow(updChecking, "Ищем новую версию…")
+	}
 	rel, err := fetchLatestRelease()
 	if err != nil {
 		dbg("обновление: проверка не удалась: %v", err)
 		if manual {
-			MessageBox("NanoLingo — обновление", "Не удалось проверить обновления: "+err.Error())
+			setUpdateState(updError, "Не удалось проверить обновления: "+err.Error())
 		}
 		return
 	}
 	if !isNewerVersion(rel.TagName, appVersion) {
 		dbg("обновление: установлена последняя версия %s", appVersion)
 		if manual {
-			MessageBox("NanoLingo — обновление", "У вас последняя версия ("+appVersion+").")
+			setUpdateState(updUpToDate, "У вас уже последняя версия ("+appVersion+").")
 		}
 		return
 	}
@@ -130,21 +144,42 @@ func checkForUpdates(manual bool) {
 	}
 	if exeURL == "" {
 		dbg("обновление: в релизе %s нет файла %s", rel.TagName, updateExeName)
+		if manual {
+			setUpdateState(updError, "В релизе "+rel.TagName+" нет файла "+updateExeName)
+		}
 		return
 	}
 	dbg("обновление: доступна версия %s (сейчас %s)", rel.TagName, appVersion)
-	if !messageBoxYesNo("NanoLingo — доступно обновление",
-		fmt.Sprintf("Доступна версия %s (у вас %s).\n\nОбновить сейчас? Программа перезапустится.",
-			strings.TrimPrefix(rel.TagName, "v"), appVersion)) {
-		return
-	}
-	if err := downloadAndReplace(exeURL, shaURL); err != nil {
-		dbg("обновление: ошибка установки: %v", err)
-		MessageBox("NanoLingo — обновление", "Не удалось установить обновление: "+err.Error())
-	}
+	updExeURL, updShaURL = exeURL, shaURL
+	updNewVersion = strings.TrimPrefix(rel.TagName, "v")
+	showUpdateWindow(updAvailable, fmt.Sprintf("Доступна версия %s (у вас %s).\nОбновить сейчас? Программа перезапустится.", updNewVersion, appVersion))
 }
 
-func downloadFile(url string, dst string) error {
+// startUpdate скачивает и устанавливает найденное обновление (фоновый поток).
+func startUpdate() {
+	if updExeURL == "" {
+		return
+	}
+	setUpdateState(updDownloading, "Скачиваем обновление "+updNewVersion+"…")
+	exeURL, shaURL := updExeURL, updShaURL
+	go func() {
+		if err := downloadAndReplace(exeURL, shaURL); err != nil {
+			dbg("обновление: ошибка установки: %v", err)
+			setUpdateState(updError, "Не удалось установить обновление: "+err.Error())
+		}
+	}()
+}
+
+// countingWriter считает скачанные байты для полосы прогресса.
+type countingWriter struct{ w io.Writer }
+
+func (c countingWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	updDone.Add(int64(n))
+	return n, err
+}
+
+func downloadFile(url string, dst string, track bool) error {
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return err
@@ -162,7 +197,13 @@ func downloadFile(url string, dst string) error {
 	if err != nil {
 		return err
 	}
-	_, copyErr := io.Copy(f, resp.Body)
+	var w io.Writer = f
+	if track {
+		updDone.Store(0)
+		updTotal.Store(resp.ContentLength)
+		w = countingWriter{f}
+	}
+	_, copyErr := io.Copy(w, resp.Body)
 	closeErr := f.Close()
 	if copyErr != nil {
 		return copyErr
@@ -180,7 +221,8 @@ func downloadAndReplace(exeURL, shaURL string) error {
 	newPath := filepath.Join(dir, "nanolingo.new.exe")
 	oldPath := filepath.Join(dir, "nanolingo.old.exe")
 
-	if err := downloadFile(exeURL, newPath); err != nil {
+	if err := downloadFile(exeURL, newPath, true); err != nil {
+		os.Remove(newPath)
 		return err
 	}
 	info, err := os.Stat(newPath)
@@ -190,7 +232,7 @@ func downloadAndReplace(exeURL, shaURL string) error {
 	}
 	if shaURL != "" {
 		shaPath := newPath + ".sha256"
-		if err := downloadFile(shaURL, shaPath); err == nil {
+		if err := downloadFile(shaURL, shaPath, false); err == nil {
 			want, _ := os.ReadFile(shaPath)
 			os.Remove(shaPath)
 			fields := strings.Fields(string(want))
@@ -203,6 +245,7 @@ func downloadAndReplace(exeURL, shaURL string) error {
 		}
 	}
 
+	setUpdateState(updInstalling, "Устанавливаем обновление и перезапускаем программу…")
 	os.Remove(oldPath)
 	if err := os.Rename(exe, oldPath); err != nil {
 		os.Remove(newPath)
@@ -220,7 +263,8 @@ func downloadAndReplace(exeURL, shaURL string) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	exitApp()
+	// Выход выполняется в UI-потоке
+	PostMessage(mainHWND, WM_APP_EXIT, 0, 0)
 	return nil
 }
 
@@ -231,9 +275,4 @@ func cleanupAfterUpdate() {
 		return
 	}
 	os.Remove(filepath.Join(filepath.Dir(exe), "nanolingo.old.exe"))
-}
-
-func messageBoxYesNo(title, text string) bool {
-	r, _, _ := procMessageBoxW.Call(0, uintptr(unsafe.Pointer(UTF16Ptr(text))), uintptr(unsafe.Pointer(UTF16Ptr(title))), mbYesNo|mbIconQuestion)
-	return r == idYes
 }

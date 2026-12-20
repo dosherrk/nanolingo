@@ -20,7 +20,7 @@ const (
 	mainClientW = 560
 	mainClientH = 592
 	setClientW  = 500
-	setClientH  = 684
+	setClientH  = 746
 )
 
 type labelInfo struct {
@@ -49,7 +49,7 @@ var (
 	// Сетка: отступ карточек 24 px от края, внутри карточек 16 px, строки по 44 px.
 	mainCards  = []RECT{{24, 116, 536, 248}, {24, 336, 536, 468}}
 	mainInputs = []RECT{{40, 132, 520, 232}, {40, 352, 520, 452}}
-	setCards   = []RECT{{24, 116, 476, 228}, {24, 240, 476, 440}, {24, 452, 476, 608}}
+	setCards   = []RECT{{24, 116, 476, 228}, {24, 240, 476, 440}, {24, 452, 476, 608}, {24, 620, 476, 690}}
 	// Рамки полей ключей: x 216..456, высота 36
 	settingsInputs = []RECT{{216, 256, 456, 292}, {216, 300, 456, 336}, {216, 344, 456, 380}, {216, 388, 456, 424}}
 
@@ -238,6 +238,12 @@ func mainWndProc(hwnd HWND, msg uint32, wParam, lParam uintptr) uintptr {
 	case WM_APP_OCR:
 		handleOCRResult()
 		return 0
+	case WM_APP_EXIT:
+		exitApp()
+		return 0
+	case WM_APP_UPDATE_SHOW:
+		openUpdateWindow()
+		return 0
 	case WM_APP_TRAY:
 		mouseMsg := uint32(lParam & 0xFFFF)
 		if mouseMsg == WM_LBUTTONDBLCLK || mouseMsg == WM_LBUTTONUP {
@@ -301,8 +307,12 @@ func buildSettingsControls(parent HWND) {
 	makeLabel(parent, "Ctrl+Alt+T — перевод выделения. DeepL из РФ недоступен (451).", 44, y, 420, 36, colMuted, fontSub, brCard)
 
 	// Нижние кнопки: выровнены по правому краю карточек
-	makeButton(parent, "Отмена", 268, 624, 100, 36, IDC_SET_CANCEL)
-	makeButton(parent, "Сохранить", 376, 624, 100, 36, IDC_SET_SAVE)
+	// Карточка версии: текущая версия и ручная проверка обновлений
+	makeLabel(parent, "NanoLingo "+appVersion, 44, 634, 220, 36, colText, fontUI, brCard)
+	makeButton(parent, "Проверить обновления", 276, 632, 180, 36, IDC_SET_UPDATE)
+
+	makeButton(parent, "Отмена", 268, 708, 100, 36, IDC_SET_CANCEL)
+	makeButton(parent, "Сохранить", 376, 708, 100, 36, IDC_SET_SAVE)
 }
 
 func settingsWndProc(hwnd HWND, msg uint32, wParam, lParam uintptr) uintptr {
@@ -332,6 +342,9 @@ func settingsWndProc(hwnd HWND, msg uint32, wParam, lParam uintptr) uintptr {
 		id := int(uint16(wParam & 0xFFFF))
 		code := int(uint16(wParam >> 16))
 		switch id {
+		case IDC_SET_UPDATE:
+			go checkForUpdates(true)
+			return 0
 		case IDC_SET_AUTO, IDC_SET_AUTOSTART:
 			if code == BN_CLICKED {
 				h := HWND(lParam)

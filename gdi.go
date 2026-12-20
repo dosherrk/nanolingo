@@ -324,7 +324,7 @@ func drawHeader(hdc HDC, title, sub string, right int32) {
 // buttonKind определяет внешний вид кнопки по её ID.
 func buttonKind(id int) int {
 	switch id {
-	case IDC_TRANSLATE, IDC_SET_SAVE:
+	case IDC_TRANSLATE, IDC_SET_SAVE, IDC_UPD_OK:
 		return kindPrimary
 	case IDC_LANG_BTN, IDC_PROV_BTN, IDC_SET_LANG_BTN, IDC_SET_PROV_BTN:
 		return kindSelector
@@ -348,7 +348,7 @@ func drawButton(dis *DRAWITEMSTRUCT) {
 
 	// Фон под скруглёнными углами: карточка или страница
 	bgBrush := brBg
-	if id == IDC_SET_LANG_BTN || id == IDC_SET_PROV_BTN || id == IDC_MINI_COPY {
+	if id == IDC_SET_LANG_BTN || id == IDC_SET_PROV_BTN || id == IDC_MINI_COPY || id == IDC_SET_UPDATE {
 		bgBrush = brCard
 	}
 	fillRect(hdc, &rc, bgBrush)
