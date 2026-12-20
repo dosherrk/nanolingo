@@ -20,7 +20,7 @@ const (
 	mainClientW = 560
 	mainClientH = 592
 	setClientW  = 500
-	setClientH  = 746
+	setClientH  = 794
 )
 
 type labelInfo struct {
@@ -311,8 +311,8 @@ func buildSettingsControls(parent HWND) {
 	makeLabel(parent, "NanoLingo "+appVersion, 44, 634, 220, 36, colText, fontUI, brCard)
 	makeButton(parent, "Проверить обновления", 276, 632, 180, 36, IDC_SET_UPDATE)
 
-	makeButton(parent, "Отмена", 268, 708, 100, 36, IDC_SET_CANCEL)
-	makeButton(parent, "Сохранить", 376, 708, 100, 36, IDC_SET_SAVE)
+	makeButton(parent, "Отмена", 268, 730, 100, 36, IDC_SET_CANCEL)
+	makeButton(parent, "Сохранить", 376, 730, 100, 36, IDC_SET_SAVE)
 }
 
 func settingsWndProc(hwnd HWND, msg uint32, wParam, lParam uintptr) uintptr {
@@ -437,7 +437,7 @@ func paintPage(hwnd HWND, title, sub string, cards []RECT, inputs []RECT) {
 		drawCard(hdc, cards[i])
 	}
 	for i := range inputs {
-		drawPill(hdc, inputs[i], colInput, colBorder, 12)
+		drawPill(hdc, inputs[i], colInput, colFieldBorder, 12)
 	}
 	EndPaint(hwnd, &ps)
 }

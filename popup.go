@@ -26,8 +26,8 @@ func getSelectionAnchor() POINT {
 }
 
 const (
-	popupW            = 164
-	popupH            = 40
+	popupW            = 128
+	popupH            = 34
 	popupTimerID      = 1
 	popupLifeMs       = 6000
 	WM_APP_SHOW_POPUP = WM_APP + 10
@@ -140,12 +140,12 @@ func paintPopup(hwnd HWND) {
 	drawPill(hdc, rc, lerpColor(colCard, rgb(46, 46, 52), t), lerpColor(colBorder, rgb(113, 113, 122), t), popupH)
 
 	if hIcon != 0 {
-		DrawIconAt(hdc, 14, (popupH-16)/2, hIcon, 16)
+		DrawIconAt(hdc, 10, (popupH-16)/2, hIcon, 16)
 	}
 	SetBkMode(hdc, TRANSPARENT)
 	SetTextColor(hdc, lerpColor(colMuted, colText, t))
 	selectObject(hdc, uintptr(fontBtn))
-	tr := RECT{40, 0, rc.Right - 12, rc.Bottom}
+	tr := RECT{34, 0, rc.Right - 8, rc.Bottom}
 	drawText(hdc, "Translate", &tr, DT_LEFT|DT_VCENTER|DT_SINGLELINE)
 
 	EndPaint(hwnd, &ps)

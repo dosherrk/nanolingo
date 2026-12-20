@@ -74,8 +74,9 @@ func uiaWorker() {
 	runtime.LockOSThread()
 	procCoInitializeEx.Call(0, coinitMultithreaded)
 	var uia uintptr
-	procCoCreateInstance.Call(uintptr(unsafe.Pointer(&clsidUIAutomation)), 0, clsctxInprocServer,
+	hr, _, _ := procCoCreateInstance.Call(uintptr(unsafe.Pointer(&clsidUIAutomation)), 0, clsctxInprocServer,
 		uintptr(unsafe.Pointer(&iidUIAutomation)), uintptr(unsafe.Pointer(&uia)))
+	uiaLog("создание UI Automation: hr=%08x объект=%x", uint32(hr), uia)
 	for resp := range uiaReqCh {
 		rc, ok := focusedSelectionRect(uia)
 		if !ok {
@@ -108,43 +109,47 @@ func focusedSelectionRect(uia uintptr) (RECT, bool) {
 	if uia == 0 {
 		return RECT{}, false
 	}
+	fail := func(step string, hr uintptr) (RECT, bool) {
+		uiaLog("шаг %s: hr=%08x", step, uint32(hr))
+		return RECT{}, false
+	}
 	var elem uintptr
 	if hr := comCall(uia, 8, uintptr(unsafe.Pointer(&elem))); comFailed(hr) || elem == 0 { // GetFocusedElement
-		return RECT{}, false
+		return fail("GetFocusedElement", hr)
 	}
 	defer comRelease(elem)
 
 	var patUnk uintptr
 	if hr := comCall(elem, 16, uiaTextPatternID, uintptr(unsafe.Pointer(&patUnk))); comFailed(hr) || patUnk == 0 { // GetCurrentPattern
-		return RECT{}, false
+		return fail("GetCurrentPattern(Text)", hr)
 	}
 	defer comRelease(patUnk)
 
 	var tp uintptr
 	if hr := comCall(patUnk, 0, uintptr(unsafe.Pointer(&iidTextPattern)), uintptr(unsafe.Pointer(&tp))); comFailed(hr) || tp == 0 { // QueryInterface
-		return RECT{}, false
+		return fail("QueryInterface(TextPattern)", hr)
 	}
 	defer comRelease(tp)
 
 	var ranges uintptr
 	if hr := comCall(tp, 7, uintptr(unsafe.Pointer(&ranges))); comFailed(hr) || ranges == 0 { // GetSelection
-		return RECT{}, false
+		return fail("GetSelection", hr)
 	}
 	defer comRelease(ranges)
 
 	var n int32
 	if hr := comCall(ranges, 3, uintptr(unsafe.Pointer(&n))); comFailed(hr) || n <= 0 { // get_Length
-		return RECT{}, false
+		return fail("выделение пустое (длина)", hr)
 	}
 	var rng uintptr
 	if hr := comCall(ranges, 4, 0, uintptr(unsafe.Pointer(&rng))); comFailed(hr) || rng == 0 { // GetElement
-		return RECT{}, false
+		return fail("GetElement", hr)
 	}
 	defer comRelease(rng)
 
 	var psa uintptr
 	if hr := comCall(rng, 10, uintptr(unsafe.Pointer(&psa))); comFailed(hr) || psa == 0 { // GetBoundingRectangles
-		return RECT{}, false
+		return fail("GetBoundingRectangles", hr)
 	}
 	defer procSafeArrayDestroy.Call(psa)
 
@@ -153,7 +158,7 @@ func focusedSelectionRect(uia uintptr) (RECT, bool) {
 	procSafeArrayGetUBound.Call(psa, 1, uintptr(unsafe.Pointer(&ub)))
 	count := int(ub - lb + 1)
 	if count < 4 {
-		return RECT{}, false
+		return fail("нет прямоугольников выделения", 0)
 	}
 	var data uintptr
 	if hr, _, _ := procSafeArrayAccessData.Call(psa, uintptr(unsafe.Pointer(&data))); int32(hr) < 0 || data == 0 {
@@ -168,16 +173,36 @@ func focusedSelectionRect(uia uintptr) (RECT, bool) {
 		Bottom: int32(vals[last+1] + vals[last+3]),
 	}
 	procSafeArrayUnaccessData.Call(psa)
+	uiaLog("выделение: %d,%d - %d,%d", rc.Left, rc.Top, rc.Right, rc.Bottom)
 	return rc, true
 }
 
+// uiaLog пишет в журнал первые строки о работе UI Automation (чтобы не раздувать журнал).
+var uiaLogCount int32
+
+func uiaLog(format string, args ...interface{}) {
+	if atomic.AddInt32(&uiaLogCount, 1) <= 60 {
+		dbg("UIA: "+format, args...)
+	}
+}
+
 // startSelectionTracking пока плашка видна, двигает её за концом выделения.
+// uiaFollowEnabled — включает слежение плашки за выделением. Выключено: плашка закреплена в точке.
+const uiaFollowEnabled = false
+
 func startSelectionTracking() {
+	if !uiaFollowEnabled {
+		return
+	}
 	gen := atomic.AddInt32(&trackGen, 1)
 	go func() {
 		time.Sleep(250 * time.Millisecond)
 		for atomic.LoadInt32(&trackGen) == gen && popupVisible {
-			if rc, ok := selectionRectUIA(400 * time.Millisecond); ok && popupHWND != 0 {
+			rc, ok := selectionRectUIA(400 * time.Millisecond)
+			if !ok {
+				uiaLog("слежение: координат выделения нет (таймаут или не поддерживается)")
+			}
+			if ok && popupHWND != 0 {
 				x := rc.Right + 4
 				y := rc.Bottom + 6
 				packed := uintptr(uint32(x)) | uintptr(uint32(y))<<32
