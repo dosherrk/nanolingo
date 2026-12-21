@@ -34,5 +34,5 @@ func setAutostart(on bool) error {
 	if err != nil {
 		return err
 	}
-	return regCommand("add", runKeyPath, "/v", runValueName, "/t", "REG_SZ", "/d", "\""+exe+"\"", "/f").Run()
+	return regCommand("add", runKeyPath, "/v", runValueName, "/t", "REG_SZ", "/d", "\""+exe+"\" --tray", "/f").Run()
 }

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"os"
 	"runtime"
 	"time"
 )
@@ -26,7 +27,14 @@ func main() {
 	createUpdateWindow()
 
 	trayAdd()
-	showMainWindow()
+	// Обновляем запись автозапуска (старые версии писали её без --tray)
+	if autostartEnabled() {
+		_ = setAutostart(true)
+	}
+	// При автозапуске с Windows (флаг --tray) программа сразу уходит в трей, окно не показывается
+	if !startedInTray() {
+		showMainWindow()
+	}
 	cleanupAfterUpdate()
 	if cfg.AutoUpdate {
 		go func() {
@@ -62,4 +70,14 @@ func exitApp() {
 	UnregisterHotKey(mainHWND, ID_HOTKEY)
 	UnregisterHotKey(mainHWND, ID_HOTKEY_OCR)
 	PostQuitMessage(0)
+}
+
+// startedInTray — программа запущена с флагом --tray (автозапуск Windows).
+func startedInTray() bool {
+	for _, a := range os.Args[1:] {
+		if a == "--tray" || a == "/tray" {
+			return true
+		}
+	}
+	return false
 }
