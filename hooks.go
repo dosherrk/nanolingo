@@ -91,7 +91,15 @@ func onSelectionChanged() {
 		dbg("выделение: пропущено (клавиша-модификатор или заблокированное окно)")
 		return
 	}
-	dbg("выделение: показываю плашку (буфер не изменён)")
+	// Плашка только если система видит выделенный текст (буфер не трогаем).
+	// Если UI Automation недоступна, плашка показывается как раньше.
+	if uiaReady() {
+		if _, ok := selectionRectUIA(600 * time.Millisecond); !ok {
+			dbg("выделение: текста нет (UI Automation), плашка не показана")
+			return
+		}
+	}
+	dbg("выделение: показываю плашку")
 	PostMessage(popupHWND, WM_APP_SHOW_POPUP, 0, 0)
 }
 

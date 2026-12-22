@@ -50,7 +50,11 @@ var (
 	uiaReqCh = make(chan chan RECT, 1)
 	uiaBusy  int32
 	trackGen int32
+	// uiaReadyFlag = 1, когда объект UI Automation создан (иначе проверка выделения недоступна)
+	uiaReadyFlag int32
 )
+
+func uiaReady() bool { return atomic.LoadInt32(&uiaReadyFlag) == 1 }
 
 // comCall вызывает метод COM-объекта по индексу в таблице виртуальных методов.
 func comCall(obj uintptr, index uintptr, args ...uintptr) uintptr {
@@ -77,6 +81,9 @@ func uiaWorker() {
 	hr, _, _ := procCoCreateInstance.Call(uintptr(unsafe.Pointer(&clsidUIAutomation)), 0, clsctxInprocServer,
 		uintptr(unsafe.Pointer(&iidUIAutomation)), uintptr(unsafe.Pointer(&uia)))
 	uiaLog("создание UI Automation: hr=%08x объект=%x", uint32(hr), uia)
+	if !comFailed(hr) && uia != 0 {
+		atomic.StoreInt32(&uiaReadyFlag, 1)
+	}
 	for resp := range uiaReqCh {
 		rc, ok := focusedSelectionRect(uia)
 		if !ok {
