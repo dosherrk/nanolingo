@@ -9,6 +9,7 @@ const (
 	tbNone  = 0
 	tbMin   = 1
 	tbClose = 2
+	tbGear  = 3 // настройки (только главное окно)
 
 	colCloseHover = 0x1B1BB9 // приглушённый красный при наведении на «×» (BGR: rgb(185,27,27))
 )
@@ -33,6 +34,9 @@ func titleHitAt(w HWND, pt POINT) int {
 	if lx >= width-92 {
 		return tbMin
 	}
+	if w == mainHWND && lx >= width-130 && lx < width-92 {
+		return tbGear
+	}
 	return tbNone
 }
 
@@ -44,6 +48,20 @@ func drawTitleBar(hdc HDC, hwnd HWND, rc RECT) {
 	}
 	minR := RECT{rc.Right - 92 + 6, 6, rc.Right - 46 - 6, titleBarH - 6}
 	closeR := RECT{rc.Right - 46 + 6, 6, rc.Right - 6, titleBarH - 6}
+	gearR := RECT{rc.Right - 130 + 4, 6, rc.Right - 92 - 4, titleBarH - 6}
+	if hwnd == mainHWND {
+		if hover == tbGear {
+			drawPill(hdc, gearR, colSoft, 0, 8)
+		}
+		SetBkMode(hdc, TRANSPARENT)
+		selectObject(hdc, uintptr(fontUI))
+		if hover == tbGear {
+			SetTextColor(hdc, colText)
+		} else {
+			SetTextColor(hdc, colMuted)
+		}
+		drawText(hdc, "⚙", &gearR, DT_CENTER|DT_VCENTER|DT_SINGLELINE)
+	}
 	if hover == tbMin {
 		drawPill(hdc, minR, colSoft, 0, 8)
 	}
@@ -71,6 +89,25 @@ func miniCloseHit(pt POINT) bool {
 	}
 	rc := windowRectOf(miniHWND)
 	return pointInRect(miniCloseRC, POINT{pt.X - rc.Left, pt.Y - rc.Top})
+}
+
+// titleGearClick — клик по шестерёнке в шапке главного окна.
+func titleGearClick(hwnd HWND, lParam uintptr, onClick func()) bool {
+	if hwnd != mainHWND {
+		return false
+	}
+	x := int32(int16(lParam & 0xFFFF))
+	y := int32(int16((lParam >> 16) & 0xFFFF))
+	if y < 0 || y >= titleBarH {
+		return false
+	}
+	var rc RECT
+	GetClientRect(hwnd, &rc)
+	if x >= rc.Right-130 && x < rc.Right-92 {
+		onClick()
+		return true
+	}
+	return false
 }
 
 // titleBarClick обрабатывает клик в шапке. Возвращает false, если клик не в шапке.

@@ -79,7 +79,7 @@ func abs32(v int32) int32 {
 }
 
 // onSelectionChanged вызывается после выделения мышью.
-// Копирует выделение (Ctrl+C) и показывает плашку, только если буфер реально изменился.
+// Буфер обмена не трогаем: плашка появляется у выделения, текст копируется только по клику на неё.
 func onSelectionChanged() {
 	if cfg == nil || !cfg.AutoTranslate {
 		dbg("выделение: автоплашка выключена")
@@ -91,29 +91,24 @@ func onSelectionChanged() {
 		dbg("выделение: пропущено (клавиша-модификатор или заблокированное окно)")
 		return
 	}
+	dbg("выделение: показываю плашку (буфер не изменён)")
+	PostMessage(popupHWND, WM_APP_SHOW_POPUP, 0, 0)
+}
+
+// copySelectionNow копирует выделение активного окна (Ctrl+C) и возвращает текст.
+// Вызывается только по клику на плашку.
+func copySelectionNow() string {
 	seq := ClipboardSequence()
 	simulateCtrlC()
-	// Ждём, пока приложение (браузер, Steam, Electron) запишет выделение в буфер
-	changed := waitClipboardChange(seq)
-	if !changed {
-		// Первое нажатие иногда теряется (фокус ещё не у окна): повторяем один раз
-		dbg("выделение: буфер не изменился, повторяю Ctrl+C")
+	if !waitClipboardChange(seq) {
+		dbg("копирование: буфер не изменился, повторяю Ctrl+C")
 		simulateCtrlC()
-		changed = waitClipboardChange(seq)
+		if !waitClipboardChange(seq) {
+			dbg("копирование: выделения нет")
+			return ""
+		}
 	}
-	if !changed {
-		dbg("выделение: буфер не изменился после Ctrl+C")
-		return
-	}
-	text := readClipboardRetry()
-	if strings.TrimSpace(text) == "" || len([]rune(text)) > 5000 {
-		dbg("выделение: текст пустой или слишком длинный (%d симв.)", len([]rune(text)))
-		return
-	}
-	dbg("выделение: показываю плашку (%d симв.)", len([]rune(text)))
-	lastClipboard = text
-	setPendingText(text)
-	PostMessage(popupHWND, WM_APP_SHOW_POPUP, 0, 0)
+	return readClipboardRetry()
 }
 
 // readClipboardRetry пробует открыть буфер несколько раз: его может держать другой процесс.

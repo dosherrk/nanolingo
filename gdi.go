@@ -102,8 +102,8 @@ var (
 	colBg          = rgb(9, 9, 11)      // фон страницы
 	colCard        = rgb(24, 24, 27)    // карточки и выпадающие списки
 	colInput       = rgb(18, 18, 21)    // поля ввода внутри карточек (мягче)
-	colBorder      = rgb(39, 39, 42)    // рамки
-	colFieldBorder = rgb(30, 30, 34)    // рамка полей ввода (мягче)
+	colBorder      = rgb(30, 30, 33)    // рамки (тонкие)
+	colFieldBorder = rgb(24, 24, 27)    // рамка полей ввода (мягче)
 	colSoft        = rgb(39, 39, 42)    // наведение в списках
 	colPressed     = rgb(52, 52, 56)    // нажатая кнопка
 	colInk         = rgb(250, 250, 250) // основная (светлая) кнопка
@@ -119,6 +119,7 @@ const (
 	kindPrimary
 	kindSelector
 	kindCheck
+	kindIcon
 )
 
 var (
@@ -327,10 +328,12 @@ func buttonKind(id int) int {
 	switch id {
 	case IDC_TRANSLATE, IDC_SET_SAVE, IDC_UPD_OK:
 		return kindPrimary
-	case IDC_LANG_BTN, IDC_PROV_BTN, IDC_SET_LANG_BTN, IDC_SET_PROV_BTN:
+	case IDC_LANG_BTN, IDC_PROV_BTN, IDC_SET_LANG_BTN, IDC_SET_PROV_BTN, IDC_MINI_SRC, IDC_MINI_DST:
 		return kindSelector
 	case IDC_SET_AUTO, IDC_SET_AUTOSTART:
 		return kindCheck
+	case IDC_COPY, IDC_MINI_COPY:
+		return kindIcon
 	}
 	return kindSecondary
 }
@@ -349,7 +352,7 @@ func drawButton(dis *DRAWITEMSTRUCT) {
 
 	// Фон под скруглёнными углами: карточка или страница
 	bgBrush := brBg
-	if id == IDC_SET_LANG_BTN || id == IDC_SET_PROV_BTN || id == IDC_MINI_COPY || id == IDC_SET_UPDATE {
+	if id == IDC_SET_LANG_BTN || id == IDC_SET_PROV_BTN || id == IDC_MINI_COPY || id == IDC_SET_UPDATE || id == IDC_COPY {
 		bgBrush = brCard
 	}
 	fillRect(hdc, &rc, bgBrush)
@@ -358,6 +361,8 @@ func drawButton(dis *DRAWITEMSTRUCT) {
 	var base, hover, press, border, fg uint32
 	if kind == kindPrimary {
 		base, hover, press, border, fg = colInk, rgb(228, 228, 231), colInkSoft, 0, colOnInk
+	} else if kind == kindIcon {
+		base, hover, press, border, fg = colCard, colSoft, colPressed, 0, colText
 	} else {
 		base, hover, press, border, fg = colCard, colSoft, colPressed, colBorder, colText
 	}
@@ -371,6 +376,11 @@ func drawButton(dis *DRAWITEMSTRUCT) {
 	SetTextColor(hdc, fg)
 	SetBkMode(hdc, TRANSPARENT)
 	text := getWindowText(dis.HwndItem)
+
+	if kind == kindIcon {
+		drawCopyIcon(hdc, rc, fill)
+		return
+	}
 
 	if kind == kindSelector {
 		tr := rc
@@ -410,4 +420,14 @@ func drawCheckbox(dis *DRAWITEMSTRUCT) {
 	SetBkMode(hdc, TRANSPARENT)
 	tr := RECT{rc.Left + 28, rc.Top, rc.Right, rc.Bottom}
 	drawText(hdc, getWindowText(dis.HwndItem), &tr, DT_LEFT|DT_VCENTER|DT_SINGLELINE)
+}
+
+// drawCopyIcon рисует значок «копировать» (два листа) внутри квадратной кнопки.
+func drawCopyIcon(hdc HDC, rc RECT, fill uint32) {
+	cx := rc.Left + (rc.Right-rc.Left)/2
+	cy := rc.Top + (rc.Bottom-rc.Top)/2
+	back := RECT{cx - 7, cy - 8, cx + 3, cy + 2}
+	front := RECT{cx - 3, cy - 3, cx + 7, cy + 7}
+	drawPill(hdc, back, fill, colMuted, 3)
+	drawPill(hdc, front, fill, colText, 3)
 }

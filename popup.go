@@ -3,6 +3,7 @@
 package main
 
 import (
+	"strings"
 	"sync"
 	"unsafe"
 )
@@ -32,6 +33,7 @@ const (
 	popupLifeMs       = 5000
 	WM_APP_SHOW_POPUP = WM_APP + 10
 	WM_APP_HIDE_POPUP = WM_APP + 11
+	WM_APP_OPEN_TEXT  = WM_APP + 14 // текст скопирован по клику, открыть окно перевода
 )
 
 var (
@@ -94,15 +96,21 @@ func popupWndProc(hwnd HWND, msg uint32, wParam, lParam uintptr) uintptr {
 		paintPopup(hwnd)
 		return 0
 	case WM_LBUTTONUP:
-		text := getPendingText()
-		if text == "" {
-			text = lastClipboard
-		}
+		// Текст копируем только сейчас, по клику на плашку; сам клик не трогает буфер раньше
 		hidePopup()
-		if text != "" {
+		go func() {
+			text := strings.TrimSpace(copySelectionNow())
+			if text == "" || len([]rune(text)) > 5000 {
+				return
+			}
+			lastClipboard = text
+			setPendingText(text)
+			PostMessage(popupHWND, WM_APP_OPEN_TEXT, 0, 0)
+		}()
+		return 0
+	case WM_APP_OPEN_TEXT:
+		if text := getPendingText(); text != "" {
 			openMini(text)
-		} else {
-			showMainWindow()
 		}
 		return 0
 	case WM_TIMER:

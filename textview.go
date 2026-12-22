@@ -91,6 +91,7 @@ type textView struct {
 	dragging bool
 	dragSB   bool
 	dragOff  int32
+	onChange func() // вызывается после изменения текста пользователем
 }
 
 // tvInit готовит измерения текста (один раз, после создания шрифта).
@@ -293,6 +294,7 @@ func (tv *textView) deleteSel() bool {
 	tv.runes = append(tv.runes[:a:a], tv.runes[b:]...)
 	tv.caret, tv.anchor = a, a
 	tv.dirty = true
+	tv.changed()
 	return true
 }
 
@@ -311,6 +313,13 @@ func (tv *textView) insertRunes(rs []rune) {
 	tv.dirty = true
 	tv.desiredX = -1
 	tv.ensureCaretVisible()
+	tv.changed()
+}
+
+func (tv *textView) changed() {
+	if tv.onChange != nil {
+		tv.onChange()
+	}
 }
 
 func (tv *textView) backspace() {
@@ -327,6 +336,7 @@ func (tv *textView) backspace() {
 		tv.anchor = tv.caret
 		tv.dirty = true
 		tv.ensureCaretVisible()
+		tv.changed()
 	}
 }
 
@@ -342,6 +352,7 @@ func (tv *textView) deleteForward() {
 		tv.runes = append(tv.runes[:tv.caret:tv.caret], tv.runes[tv.caret+1:]...)
 		tv.dirty = true
 		tv.ensureCaretVisible()
+		tv.changed()
 	}
 }
 

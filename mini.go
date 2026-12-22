@@ -16,11 +16,18 @@ const (
 	IDC_MINI_ORIG  = 501
 	IDC_MINI_TRANS = 502
 	IDC_MINI_COPY  = 503
+	IDC_MINI_SRC   = 504
+	IDC_MINI_DST   = 505
+	IDC_MINI_SWAP  = 506
 
 	miniClientW = 420
-	miniClientH = 312
+	miniClientH = 356
 	miniMinW    = 320
-	miniMinH    = 280
+	miniMinH    = 320
+	miniLangY   = 52 // строка выбора языков
+	miniLangH   = 32
+	miniCard1Y  = 94
+	miniCard2Y  = 190
 
 	wmNCCalcSize    = 0x0083
 	wmGetMinMaxInfo = 0x0024
@@ -36,6 +43,9 @@ var (
 	miniOuterW, miniOuterH                    int32
 	miniCloseRC                               RECT
 	miniCopyBtn                               HWND
+	miniSrcBtn, miniDstBtn, miniSwapBtn       HWND
+	miniSrc, miniDst                          string // коды языков окна перевода ("auto" — определить)
+	miniLastOK                                bool   // последний перевод удался (можно поменять местами)
 
 	procReleaseCapture = user32.NewProc("ReleaseCapture")
 )
@@ -49,6 +59,8 @@ func fontFace() string {
 }
 
 func createMiniWindow() {
+	miniSrc = "auto"
+	miniDst = cfg.TargetLang
 	cls := mustUTF16("TranslatorMini")
 	wc := WNDCLASSEX{
 		LpfnWndProc:   NewCallback(miniWndProc),
@@ -85,8 +97,16 @@ func buildMiniControls(parent HWND) {
 	miniOrig = makeTextView(parent, "", 22, 62, 376, 64, IDC_MINI_ORIG, true)
 	miniTrans = makeTextView(parent, "", 22, 156, 376, 94, IDC_MINI_TRANS, true)
 
+	miniSrcBtn = makeButton(parent, "", 22, miniLangY, 150, miniLangH, IDC_MINI_SRC)
+	miniSwapBtn = makeButton(parent, "↔", 180, miniLangY, 40, miniLangH, IDC_MINI_SWAP)
+	miniDstBtn = makeButton(parent, "", 228, miniLangY, 150, miniLangH, IDC_MINI_DST)
+	updateMiniLangButtons()
+
+	// Статус скрыт: ошибки выводятся в поле перевода
 	miniStatus = makeStatus(parent, "", 22, 258, 256, 32, colMuted, brCard)
-	miniCopyBtn = makeButton(parent, "Копировать", 286, 258, 112, 32, IDC_MINI_COPY)
+	showWindow(miniStatus, SW_HIDE)
+	// Иконка «копировать» в правом нижнем углу карточки перевода
+	miniCopyBtn = makeButton(parent, "", 0, 0, 28, 28, IDC_MINI_COPY)
 	layoutMini(miniClientW, miniClientH)
 }
 
@@ -136,8 +156,8 @@ func miniWndProc(hwnd HWND, msg uint32, wParam, lParam uintptr) uintptr {
 		}
 		drawText(hdc, "×", &miniCloseRC, DT_CENTER|DT_VCENTER|DT_SINGLELINE)
 		// Карточки
-		drawCard(hdc, RECT{12, 52, client.Right - 12, 136})
-		drawCard(hdc, RECT{12, 146, client.Right - 12, client.Bottom - 12})
+		drawCard(hdc, RECT{12, miniCard1Y, client.Right - 12, miniCard1Y + 84})
+		drawCard(hdc, RECT{12, miniCard2Y, client.Right - 12, client.Bottom - 12})
 		EndPaint(hwnd, &ps)
 		return 0
 	case WM_CTLCOLORSTATIC, WM_CTLCOLORBTN:
@@ -162,10 +182,34 @@ func miniWndProc(hwnd HWND, msg uint32, wParam, lParam uintptr) uintptr {
 		}
 		return 0
 	case WM_COMMAND:
-		if int(uint16(wParam&0xFFFF)) == IDC_MINI_COPY {
+		switch int(uint16(wParam & 0xFFFF)) {
+		case IDC_MINI_COPY:
 			if text := getEditText(miniTrans); text != "" && writeClipboard(text) == nil {
 				setWindowText(miniStatus, "Перевод скопирован")
 			}
+		case IDC_MINI_SRC:
+			items := append([]string{"Определить язык"}, langNames()...)
+			sel := 0
+			if miniSrc != "auto" {
+				sel = LangIndex(miniSrc) + 1
+			}
+			toggleDropdown(miniSrcBtn, items, sel, func(i int) {
+				if i == 0 {
+					miniSrc = "auto"
+				} else {
+					miniSrc = Languages[i-1].Code
+				}
+				updateMiniLangButtons()
+				miniRetranslate()
+			})
+		case IDC_MINI_DST:
+			toggleDropdown(miniDstBtn, langNames(), LangIndex(miniDst), func(i int) {
+				miniDst = Languages[i].Code
+				updateMiniLangButtons()
+				miniRetranslate()
+			})
+		case IDC_MINI_SWAP:
+			miniSwap()
 		}
 		return 0
 	case WM_CLOSE:
@@ -180,19 +224,103 @@ func layoutMini(w, h int32) {
 	miniOuterW = w
 	miniOuterH = h
 	miniCloseRC = RECT{w - 44, 6, w - 8, miniHeaderH - 6}
-	footerTop := h - 54 // нижняя строка внутри второй карточки
-	if miniOrig != 0 {
-		MoveWindow(miniOrig, 22, 62, w-44, 64, true)
+	if miniSrcBtn != 0 {
+		// Строка языков: [источник] [↔] [перевод]; кнопки растягиваются вместе с окном
+		swapW, gap := int32(40), int32(8)
+		btnW := (w - 44 - swapW - 2*gap) / 2
+		MoveWindow(miniSrcBtn, 22, miniLangY, btnW, miniLangH, true)
+		MoveWindow(miniSwapBtn, 22+btnW+gap, miniLangY, swapW, miniLangH, true)
+		MoveWindow(miniDstBtn, 22+btnW+gap+swapW+gap, miniLangY, btnW, miniLangH, true)
 	}
+	if miniOrig != 0 {
+		MoveWindow(miniOrig, 22, miniCard1Y+10, w-44, 64, true)
+	}
+	iconTop := h - 48 // иконка копирования в правом нижнем углу карточки перевода
 	if miniTrans != 0 {
-		MoveWindow(miniTrans, 22, 156, w-44, footerTop-8-156, true)
+		MoveWindow(miniTrans, 22, miniCard2Y+10, w-44, iconTop-6-(miniCard2Y+10), true)
 	}
 	if miniCopyBtn != 0 {
-		MoveWindow(miniCopyBtn, w-22-112, footerTop, 112, 32, true)
+		MoveWindow(miniCopyBtn, w-48, iconTop, 28, 28, true)
 	}
-	if miniStatus != 0 {
-		MoveWindow(miniStatus, 22, footerTop, w-22-112-10-22, 32, true)
+}
+
+// updateMiniLangButtons обновляет подписи кнопок языков.
+func updateMiniLangButtons() {
+	src := "Определить язык"
+	if miniSrc != "auto" {
+		src = langName(miniSrc)
 	}
+	if miniSrcBtn != 0 {
+		setWindowText(miniSrcBtn, src)
+	}
+	if miniDstBtn != 0 {
+		setWindowText(miniDstBtn, langName(miniDst))
+	}
+}
+
+// miniSwap меняет языки местами. Если перевод уже готов, он становится исходным текстом.
+func miniSwap() {
+	orig := getEditText(miniOrig)
+	trans := getEditText(miniTrans)
+	oldSrc, oldDst := miniSrc, miniDst
+	miniSrc = oldDst
+	if oldSrc == "auto" {
+		// Язык оригинала заранее неизвестен: новый перевод берём на противоположный язык
+		if oldDst == "ru" {
+			miniDst = "en"
+		} else {
+			miniDst = "ru"
+		}
+	} else {
+		miniDst = oldSrc
+	}
+	updateMiniLangButtons()
+
+	text := orig
+	if miniLastOK && trans != "" {
+		text = trans
+		setEditText(miniOrig, trans)
+	}
+	if text == "" {
+		return
+	}
+	miniRun(text)
+}
+
+// miniRetranslate повторно переводит текст в окне после смены языка.
+func miniRetranslate() {
+	if text := getEditText(miniOrig); text != "" {
+		miniRun(text)
+	}
+}
+
+// miniRun переводит текст с выбранными языками и выводит результат.
+func miniRun(text string) {
+	setEditText(miniTrans, "")
+	setWindowText(miniStatus, "Переводим…")
+	miniLastOK = false
+	provider := cfg.Provider
+	src, dst := miniSrc, miniDst
+	cfgCopy := *cfg
+	go func() {
+		res, err := Translate(provider, text, src, dst, &cfgCopy)
+		if err != nil {
+			setEditText(miniTrans, err.Error())
+			setWindowText(miniStatus, "Ошибка перевода")
+			return
+		}
+		miniLastOK = true
+		setEditText(miniTrans, res.Text)
+		from := "Определить язык"
+		if src != "auto" {
+			from = langName(src)
+		}
+		status := fmt.Sprintf("%s · %s → %s", providerName(res.Provider), from, langName(dst))
+		if res.Note != "" {
+			status += "\nзапасной: " + res.Note
+		}
+		setWindowText(miniStatus, status)
+	}()
 }
 
 func hideMini() {
@@ -213,8 +341,7 @@ func openMini(text string) {
 		return
 	}
 	setEditText(miniOrig, text)
-	setEditText(miniTrans, "")
-	setWindowText(miniStatus, "Переводим…")
+	updateMiniLangButtons()
 
 	var pt POINT
 	GetCursorPos(&pt)
@@ -226,23 +353,7 @@ func openMini(text string) {
 	SetForegroundWindow(miniHWND)
 	animWindow(miniHWND, 0, 255, 160, false)
 
-	provider := cfg.Provider
-	target := cfg.TargetLang
-	cfgCopy := *cfg
-	go func() {
-		res, err := Translate(provider, text, "auto", target, &cfgCopy)
-		if err != nil {
-			setEditText(miniTrans, err.Error())
-			setWindowText(miniStatus, "Ошибка перевода")
-			return
-		}
-		setEditText(miniTrans, res.Text)
-		status := fmt.Sprintf("%s · %s", providerName(res.Provider), langName(target))
-		if res.Note != "" {
-			status += "\nзапасной: " + res.Note
-		}
-		setWindowText(miniStatus, status)
-	}()
+	miniRun(text)
 }
 
 const (

@@ -22,7 +22,7 @@ import (
 // Автообновление: новые версии ищутся в GitHub Releases репозитория updateRepo.
 // Версия подставляется при сборке: go build -ldflags "-X main.appVersion=1.2.3"
 
-var appVersion = "1.0.6"
+var appVersion = "1.0.7"
 
 const (
 	updateRepo     = "dosherrk/nanolingo"

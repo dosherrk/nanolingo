@@ -3,7 +3,7 @@
 package main
 
 import (
-	"fmt"
+	"strings"
 	"sync/atomic"
 	"unsafe"
 )
@@ -18,7 +18,7 @@ const (
 
 	// Размеры окон (клиентская область; шапка 36 px входит в высоту)
 	mainClientW = 560
-	mainClientH = 592
+	mainClientH = 492
 	setClientW  = 500
 	setClientH  = 794
 )
@@ -158,14 +158,43 @@ func buildMainControls(parent HWND) {
 	ctrlLangBtn = makeButton(parent, langName(cfg.TargetLang), 24, 284, 252, 36, IDC_LANG_BTN)
 	ctrlProvBtn = makeButton(parent, providerName(cfg.Provider), 284, 284, 252, 36, IDC_PROV_BTN)
 
-	ctrlTranslation = makeTextView(parent, "", 52, 360, 456, 84, IDC_TRANSLATION, true)
+	ctrlTranslation = makeTextView(parent, "", 52, 360, 436, 84, IDC_TRANSLATION, true)
+	// Иконка «копировать» в правом нижнем углу карточки перевода
+	makeButton(parent, "", 494, 432, 28, 28, IDC_COPY)
 
-	makeButton(parent, "Перевести", 24, 484, 165, 40, IDC_TRANSLATE)
-	makeButton(parent, "Копировать", 197, 484, 165, 40, IDC_COPY)
-	makeButton(parent, "Настройки", 370, 484, 166, 40, IDC_SETTINGS)
+	// Перевод выполняется автоматически при вводе текста
+	if tv := tvLookup(ctrlOriginal); tv != nil {
+		tv.onChange = scheduleAutoTranslate
+	}
 
-	// Статус может занимать несколько строк, чтобы был виден текст ошибки
-	ctrlStatus = makeStatus(parent, "Готово", 24, 536, 512, 40, colMuted, brBg)
+	// Статус больше не показываем: ошибки выводятся в поле перевода
+	ctrlStatus = makeStatus(parent, "", 24, 536, 512, 40, colMuted, brBg)
+	showWindow(ctrlStatus, SW_HIDE)
+}
+
+const (
+	autoTransTimerID = 78
+	autoTransDelayMs = 700
+)
+
+var mainTransSeq atomic.Int64
+
+// scheduleAutoTranslate запускает перевод через короткую паузу после последнего ввода.
+func scheduleAutoTranslate() {
+	if mainHWND != 0 {
+		SetTimer(mainHWND, autoTransTimerID, autoTransDelayMs)
+	}
+}
+
+// runAutoTranslate переводит текст из поля ввода (без показа окна).
+func runAutoTranslate() {
+	text := strings.TrimSpace(getEditText(ctrlOriginal))
+	if text == "" {
+		mainTransSeq.Add(1)
+		setEditText(ctrlTranslation, "")
+		return
+	}
+	translateMainText(text)
 }
 
 func mainWndProc(hwnd HWND, msg uint32, wParam, lParam uintptr) uintptr {
@@ -180,8 +209,15 @@ func mainWndProc(hwnd HWND, msg uint32, wParam, lParam uintptr) uintptr {
 		if wParam == uiTimerID {
 			uiTick()
 		}
+		if wParam == autoTransTimerID {
+			KillTimer(hwnd, autoTransTimerID)
+			runAutoTranslate()
+		}
 		return 0
 	case WM_LBUTTONDOWN:
+		if titleGearClick(hwnd, lParam, showSettingsWindow) {
+			return 0
+		}
 		titleBarClick(hwnd, lParam, hideMainWindow)
 		return 0
 	case WM_CTLCOLORSTATIC, WM_CTLCOLORBTN:
@@ -544,27 +580,30 @@ func retranslateCurrent() {
 // translateAndShow показывает главное окно и переводит текст в фоне.
 func translateAndShow(text string) {
 	showMainWindow()
+	KillTimer(mainHWND, autoTransTimerID)
 	setEditText(ctrlOriginal, text)
-	setEditText(ctrlTranslation, "")
-	setStatus("Переводим…")
+	translateMainText(text)
+}
 
+// translateMainText переводит текст и выводит результат в поле перевода.
+// Устаревшие ответы (пока пользователь печатал дальше) отбрасываются.
+func translateMainText(text string) {
+	id := mainTransSeq.Add(1)
+	setEditText(ctrlTranslation, "")
 	provider := cfg.Provider
 	target := cfg.TargetLang
 	cfgCopy := *cfg
 
 	go func() {
 		res, err := Translate(provider, text, "auto", target, &cfgCopy)
+		if mainTransSeq.Load() != id {
+			return
+		}
 		if err != nil {
-			setEditText(ctrlTranslation, "")
-			setStatusErr(err.Error())
+			setEditText(ctrlTranslation, err.Error())
 			return
 		}
 		setEditText(ctrlTranslation, res.Text)
-		status := fmt.Sprintf("%s · %s", providerName(res.Provider), langName(target))
-		if res.Note != "" {
-			status += " — запасной вариант (" + res.Note + ")"
-		}
-		setStatus(status)
 	}()
 }
 
