@@ -27,6 +27,7 @@ func main() {
 	createUpdateWindow()
 
 	trayAdd()
+	uiaOnce.Do(func() { go uiaWorker() }) // поток UI Automation готовим заранее
 	// Обновляем запись автозапуска (старые версии писали её без --tray)
 	if autostartEnabled() {
 		_ = setAutostart(true)

@@ -32,6 +32,8 @@ var (
 	procSafeArrayAccessData   = oleaut32.NewProc("SafeArrayAccessData")
 	procSafeArrayUnaccessData = oleaut32.NewProc("SafeArrayUnaccessData")
 	procSafeArrayDestroy      = oleaut32.NewProc("SafeArrayDestroy")
+	procSysStringLen          = oleaut32.NewProc("SysStringLen")
+	procSysFreeString         = oleaut32.NewProc("SysFreeString")
 )
 
 type comGUID struct {
@@ -153,6 +155,17 @@ func focusedSelectionRect(uia uintptr) (RECT, bool) {
 		return fail("GetElement", hr)
 	}
 	defer comRelease(rng)
+
+	// Каретка без выделения тоже даёт диапазон нулевой длины с прямоугольником — проверяем текст
+	var bstr uintptr
+	if hr := comCall(rng, 12, uintptr(0xFFFFFFFF), uintptr(unsafe.Pointer(&bstr))); comFailed(hr) || bstr == 0 { // GetText(-1)
+		return fail("GetText", hr)
+	}
+	textLen, _, _ := procSysStringLen.Call(bstr)
+	procSysFreeString.Call(bstr)
+	if textLen == 0 {
+		return fail("выделение без текста (только каретка)", 0)
+	}
 
 	var psa uintptr
 	if hr := comCall(rng, 10, uintptr(unsafe.Pointer(&psa))); comFailed(hr) || psa == 0 { // GetBoundingRectangles

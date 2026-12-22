@@ -93,11 +93,11 @@ func onSelectionChanged() {
 	}
 	// Плашка только если система видит выделенный текст (буфер не трогаем).
 	// Если UI Automation недоступна, плашка показывается как раньше.
-	if uiaReady() {
-		if _, ok := selectionRectUIA(600 * time.Millisecond); !ok {
-			dbg("выделение: текста нет (UI Automation), плашка не показана")
-			return
-		}
+	// Запрос всегда отправляем: он же запускает рабочий поток UI Automation
+	_, ok := selectionRectUIA(600 * time.Millisecond)
+	if !ok && uiaReady() {
+		dbg("выделение: текста нет (UI Automation), плашка не показана")
+		return
 	}
 	dbg("выделение: показываю плашку")
 	PostMessage(popupHWND, WM_APP_SHOW_POPUP, 0, 0)
