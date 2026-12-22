@@ -87,10 +87,7 @@ func uiaWorker() {
 		atomic.StoreInt32(&uiaReadyFlag, 1)
 	}
 	for resp := range uiaReqCh {
-		rc, ok := focusedSelectionRect(uia)
-		if !ok {
-			rc = RECT{}
-		}
+		rc := selectionAtPointOrFocus(uia, uiaReqPt)
 		resp <- rc
 		atomic.StoreInt32(&uiaBusy, 0)
 	}
@@ -99,10 +96,18 @@ func uiaWorker() {
 // selectionRectUIA возвращает прямоугольник последней строки выделения (экранные координаты).
 // Если запрос не успел за timeout, возвращает ok=false.
 func selectionRectUIA(timeout time.Duration) (RECT, bool) {
+	var pt POINT
+	GetCursorPos(&pt)
+	return selectionRectUIAAt(pt, timeout)
+}
+
+// selectionRectUIAAt проверяет выделение у элемента под точкой pt (там, где отпустили мышь).
+func selectionRectUIAAt(pt POINT, timeout time.Duration) (RECT, bool) {
 	uiaOnce.Do(func() { go uiaWorker() })
 	if !atomic.CompareAndSwapInt32(&uiaBusy, 0, 1) {
 		return RECT{}, false // предыдущий запрос ещё выполняется
 	}
+	uiaReqPt = pt
 	resp := make(chan RECT, 1)
 	uiaReqCh <- resp
 	select {
@@ -113,63 +118,100 @@ func selectionRectUIA(timeout time.Duration) (RECT, bool) {
 	}
 }
 
-// focusedSelectionRect ищет выделенный текст в элементе с фокусом (вызывается из рабочего потока).
-func focusedSelectionRect(uia uintptr) (RECT, bool) {
+// Статусы проверки элемента
+const (
+	uiaNoPattern = 0 // у элемента нет текстового шаблона
+	uiaNoSel     = 1 // текст есть, выделения нет
+	uiaSel       = 2 // выделение есть
+)
+
+var uiaReqPt POINT // точка последнего запроса (читается рабочим потоком)
+
+// selectionAtPointOrFocus: сначала элемент под курсором (в браузерах фокус часто не на тексте),
+// затем элемент с фокусом — только если под курсором нет текстового шаблона.
+func selectionAtPointOrFocus(uia uintptr, pt POINT) RECT {
 	if uia == 0 {
-		return RECT{}, false
+		return RECT{}
 	}
-	fail := func(step string, hr uintptr) (RECT, bool) {
-		uiaLog("шаг %s: hr=%08x", step, uint32(hr))
-		return RECT{}, false
+	rc, st := selectionAtPoint(uia, pt)
+	if st == uiaNoPattern {
+		rc, st = selectionInFocus(uia)
 	}
+	if st == uiaSel {
+		uiaLog("выделение: %d,%d - %d,%d", rc.Left, rc.Top, rc.Right, rc.Bottom)
+		return rc
+	}
+	return RECT{}
+}
+
+// selectionAtPoint — элемент под точкой (ElementFromPoint, индекс 7).
+func selectionAtPoint(uia uintptr, pt POINT) (RECT, int) {
 	var elem uintptr
-	if hr := comCall(uia, 8, uintptr(unsafe.Pointer(&elem))); comFailed(hr) || elem == 0 { // GetFocusedElement
-		return fail("GetFocusedElement", hr)
+	packed := uintptr(uint32(pt.X)) | uintptr(uint32(pt.Y))<<32 // POINT передаётся по значению
+	if hr := comCall(uia, 7, packed, uintptr(unsafe.Pointer(&elem))); comFailed(hr) || elem == 0 {
+		uiaLog("ElementFromPoint: hr=%08x", uint32(hr))
+		return RECT{}, uiaNoPattern
 	}
 	defer comRelease(elem)
+	return selectionOfElement(elem)
+}
 
+// selectionInFocus — элемент с фокусом (GetFocusedElement, индекс 8).
+func selectionInFocus(uia uintptr) (RECT, int) {
+	var elem uintptr
+	if hr := comCall(uia, 8, uintptr(unsafe.Pointer(&elem))); comFailed(hr) || elem == 0 {
+		uiaLog("GetFocusedElement: hr=%08x", uint32(hr))
+		return RECT{}, uiaNoPattern
+	}
+	defer comRelease(elem)
+	return selectionOfElement(elem)
+}
+
+// selectionOfElement ищет выделение текстового шаблона элемента.
+func selectionOfElement(elem uintptr) (RECT, int) {
 	var patUnk uintptr
 	if hr := comCall(elem, 16, uiaTextPatternID, uintptr(unsafe.Pointer(&patUnk))); comFailed(hr) || patUnk == 0 { // GetCurrentPattern
-		return fail("GetCurrentPattern(Text)", hr)
+		return RECT{}, uiaNoPattern
 	}
 	defer comRelease(patUnk)
 
 	var tp uintptr
 	if hr := comCall(patUnk, 0, uintptr(unsafe.Pointer(&iidTextPattern)), uintptr(unsafe.Pointer(&tp))); comFailed(hr) || tp == 0 { // QueryInterface
-		return fail("QueryInterface(TextPattern)", hr)
+		return RECT{}, uiaNoPattern
 	}
 	defer comRelease(tp)
 
 	var ranges uintptr
-	if hr := comCall(tp, 7, uintptr(unsafe.Pointer(&ranges))); comFailed(hr) || ranges == 0 { // GetSelection
-		return fail("GetSelection", hr)
+	if hr := comCall(tp, 5, uintptr(unsafe.Pointer(&ranges))); comFailed(hr) || ranges == 0 { // GetSelection (индекс 5)
+		uiaLog("GetSelection: hr=%08x", uint32(hr))
+		return RECT{}, uiaNoSel
 	}
 	defer comRelease(ranges)
 
 	var n int32
-	if hr := comCall(ranges, 3, uintptr(unsafe.Pointer(&n))); comFailed(hr) || n <= 0 { // get_Length
-		return fail("выделение пустое (длина)", hr)
+	if hr := comCall(ranges, 3, uintptr(unsafe.Pointer(&n))); comFailed(hr) || n <= 0 { // Length
+		return RECT{}, uiaNoSel
 	}
 	var rng uintptr
 	if hr := comCall(ranges, 4, 0, uintptr(unsafe.Pointer(&rng))); comFailed(hr) || rng == 0 { // GetElement
-		return fail("GetElement", hr)
+		return RECT{}, uiaNoSel
 	}
 	defer comRelease(rng)
 
-	// Каретка без выделения тоже даёт диапазон нулевой длины с прямоугольником — проверяем текст
+	// Каретка без выделения тоже даёт диапазон нулевой длины — проверяем текст
 	var bstr uintptr
 	if hr := comCall(rng, 12, uintptr(0xFFFFFFFF), uintptr(unsafe.Pointer(&bstr))); comFailed(hr) || bstr == 0 { // GetText(-1)
-		return fail("GetText", hr)
+		return RECT{}, uiaNoSel
 	}
 	textLen, _, _ := procSysStringLen.Call(bstr)
 	procSysFreeString.Call(bstr)
 	if textLen == 0 {
-		return fail("выделение без текста (только каретка)", 0)
+		return RECT{}, uiaNoSel
 	}
 
 	var psa uintptr
 	if hr := comCall(rng, 10, uintptr(unsafe.Pointer(&psa))); comFailed(hr) || psa == 0 { // GetBoundingRectangles
-		return fail("GetBoundingRectangles", hr)
+		return RECT{}, uiaNoSel
 	}
 	defer procSafeArrayDestroy.Call(psa)
 
@@ -178,11 +220,11 @@ func focusedSelectionRect(uia uintptr) (RECT, bool) {
 	procSafeArrayGetUBound.Call(psa, 1, uintptr(unsafe.Pointer(&ub)))
 	count := int(ub - lb + 1)
 	if count < 4 {
-		return fail("нет прямоугольников выделения", 0)
+		return RECT{}, uiaNoSel
 	}
 	var data uintptr
 	if hr, _, _ := procSafeArrayAccessData.Call(psa, uintptr(unsafe.Pointer(&data))); int32(hr) < 0 || data == 0 {
-		return RECT{}, false
+		return RECT{}, uiaNoSel
 	}
 	vals := unsafe.Slice((*float64)(unsafe.Pointer(data)), count)
 	last := (count/4 - 1) * 4 // последний прямоугольник — конец выделения: left, top, width, height
@@ -193,8 +235,7 @@ func focusedSelectionRect(uia uintptr) (RECT, bool) {
 		Bottom: int32(vals[last+1] + vals[last+3]),
 	}
 	procSafeArrayUnaccessData.Call(psa)
-	uiaLog("выделение: %d,%d - %d,%d", rc.Left, rc.Top, rc.Right, rc.Bottom)
-	return rc, true
+	return rc, uiaSel
 }
 
 // uiaLog пишет в журнал первые строки о работе UI Automation (чтобы не раздувать журнал).

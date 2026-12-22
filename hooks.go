@@ -94,7 +94,7 @@ func onSelectionChanged() {
 	// Плашка только если система видит выделенный текст (буфер не трогаем).
 	// Если UI Automation недоступна, плашка показывается как раньше.
 	// Запрос всегда отправляем: он же запускает рабочий поток UI Automation
-	_, ok := selectionRectUIA(600 * time.Millisecond)
+	_, ok := selectionRectUIAAt(getSelectionAnchor(), 600*time.Millisecond)
 	if !ok && uiaReady() {
 		dbg("выделение: текста нет (UI Automation), плашка не показана")
 		return
