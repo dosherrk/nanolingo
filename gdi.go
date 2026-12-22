@@ -328,7 +328,7 @@ func buttonKind(id int) int {
 	switch id {
 	case IDC_TRANSLATE, IDC_SET_SAVE, IDC_UPD_OK:
 		return kindPrimary
-	case IDC_LANG_BTN, IDC_PROV_BTN, IDC_SET_LANG_BTN, IDC_SET_PROV_BTN, IDC_MINI_SRC, IDC_MINI_DST:
+	case IDC_LANG_BTN, IDC_PROV_BTN, IDC_SET_LANG_BTN, IDC_SET_PROV_BTN, IDC_MINI_SRC, IDC_MINI_DST, IDC_MAIN_SRC:
 		return kindSelector
 	case IDC_SET_AUTO, IDC_SET_AUTOSTART:
 		return kindCheck
@@ -352,7 +352,7 @@ func drawButton(dis *DRAWITEMSTRUCT) {
 
 	// Фон под скруглёнными углами: карточка или страница
 	bgBrush := brBg
-	if id == IDC_SET_LANG_BTN || id == IDC_SET_PROV_BTN || id == IDC_MINI_COPY || id == IDC_SET_UPDATE || id == IDC_COPY {
+	if id == IDC_SET_LANG_BTN || id == IDC_SET_PROV_BTN || id == IDC_MINI_COPY || id == IDC_SET_UPDATE || id == IDC_COPY || id == IDC_MAIN_SRC || id == IDC_LANG_BTN {
 		bgBrush = brCard
 	}
 	fillRect(hdc, &rc, bgBrush)

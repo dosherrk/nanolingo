@@ -12,6 +12,8 @@ import (
 const (
 	IDC_LANG_BTN      = 110
 	IDC_PROV_BTN      = 111
+	IDC_MAIN_SRC      = 112
+	IDC_MAIN_SWAP     = 113
 	IDC_SET_LANG_BTN  = 213
 	IDC_SET_PROV_BTN  = 214
 	IDC_SET_AUTOSTART = 215
@@ -32,6 +34,10 @@ var (
 	ctrlOriginal    HWND
 	ctrlTranslation HWND
 	ctrlLangBtn     HWND
+	ctrlSrcBtn      HWND
+	ctrlSwapBtn     HWND
+	mainSrc         string // язык оригинала главного окна ("auto" — определить); цель — cfg.TargetLang
+	mainLastOK      bool
 	ctrlProvBtn     HWND
 	ctrlStatus      HWND
 
@@ -48,7 +54,7 @@ var (
 
 	// Сетка: отступ карточек 24 px от края, внутри карточек 16 px, строки по 44 px.
 	mainCards  = []RECT{{24, 116, 536, 248}, {24, 336, 536, 468}}
-	mainInputs = []RECT{{40, 132, 520, 232}, {40, 352, 520, 452}}
+	mainInputs = []RECT{{40, 166, 520, 236}, {40, 386, 520, 456}}
 	setCards   = []RECT{{24, 116, 476, 228}, {24, 240, 476, 440}, {24, 452, 476, 608}, {24, 620, 476, 690}}
 	// Рамки полей ключей: x 216..456, высота 36
 	settingsInputs = []RECT{{216, 256, 456, 292}, {216, 300, 456, 336}, {216, 344, 456, 380}, {216, 388, 456, 424}}
@@ -151,16 +157,23 @@ func createMainWindow() {
 }
 
 func buildMainControls(parent HWND) {
-	ctrlOriginal = makeTextView(parent, "", 52, 140, 456, 84, IDC_ORIGINAL, false)
+	mainSrc = "auto"
+	// Карточка 1 (исходный текст): выбор языка оригинала сверху слева
+	ctrlSrcBtn = makeButton(parent, "", 40, 128, 200, 30, IDC_MAIN_SRC)
+	ctrlOriginal = makeTextView(parent, "", 52, 168, 456, 66, IDC_ORIGINAL, false)
 
-	makeLabel(parent, "Язык", 24, 264, 252, 18, colMuted, fontLabel, brBg)
-	makeLabel(parent, "Провайдер", 284, 264, 252, 18, colMuted, fontLabel, brBg)
-	ctrlLangBtn = makeButton(parent, langName(cfg.TargetLang), 24, 284, 252, 36, IDC_LANG_BTN)
-	ctrlProvBtn = makeButton(parent, providerName(cfg.Provider), 284, 284, 252, 36, IDC_PROV_BTN)
+	// Кнопка смены языков между карточками
+	ctrlSwapBtn = makeButton(parent, "↔", 260, 274, 40, 32, IDC_MAIN_SWAP)
 
-	ctrlTranslation = makeTextView(parent, "", 52, 360, 436, 84, IDC_TRANSLATION, true)
+	// Карточка 2 (перевод): выбор языка перевода сверху слева
+	ctrlLangBtn = makeButton(parent, "", 40, 348, 200, 30, IDC_LANG_BTN)
+	ctrlTranslation = makeTextView(parent, "", 52, 388, 420, 66, IDC_TRANSLATION, true)
 	// Иконка «копировать» в правом нижнем углу карточки перевода
-	makeButton(parent, "", 494, 432, 28, 28, IDC_COPY)
+	makeButton(parent, "", 484, 418, 28, 28, IDC_COPY)
+
+	// Провайдер — в правом верхнем углу, справа от названия
+	ctrlProvBtn = makeButton(parent, providerName(cfg.Provider), 316, 46, 220, 34, IDC_PROV_BTN)
+	updateSelectors()
 
 	// Перевод выполняется автоматически при вводе текста
 	if tv := tvLookup(ctrlOriginal); tv != nil {
@@ -248,19 +261,36 @@ func mainWndProc(hwnd HWND, msg uint32, wParam, lParam uintptr) uintptr {
 			}
 		case IDC_SETTINGS:
 			showSettingsWindow()
+		case IDC_MAIN_SRC:
+			items := append([]string{"Определить язык"}, langNames()...)
+			sel := 0
+			if mainSrc != "auto" {
+				sel = LangIndex(mainSrc) + 1
+			}
+			toggleDropdown(ctrlSrcBtn, items, sel, func(i int) {
+				if i == 0 {
+					mainSrc = "auto"
+				} else {
+					mainSrc = Languages[i-1].Code
+				}
+				updateSelectors()
+				mainRetranslate()
+			})
+		case IDC_MAIN_SWAP:
+			mainSwap()
 		case IDC_LANG_BTN:
 			toggleDropdown(ctrlLangBtn, langNames(), LangIndex(cfg.TargetLang), func(i int) {
 				cfg.TargetLang = Languages[i].Code
 				_ = SaveConfig(cfg)
 				updateSelectors()
-				retranslateCurrent()
+				mainRetranslate()
 			})
 		case IDC_PROV_BTN:
 			toggleDropdown(ctrlProvBtn, providerNames(), ProviderIndex(cfg.Provider), func(i int) {
 				cfg.Provider = Providers[i].Code
 				_ = SaveConfig(cfg)
 				updateSelectors()
-				retranslateCurrent()
+				mainRetranslate()
 			})
 		}
 		return 0
@@ -503,6 +533,14 @@ func ctlColorEdit(wParam uintptr) uintptr {
 
 // updateSelectors обновляет текст кнопок выбора языка и провайдера в обоих окнах.
 func updateSelectors() {
+	if ctrlSrcBtn != 0 {
+		src := "Определить язык"
+		if mainSrc != "auto" {
+			src = langName(mainSrc)
+		}
+		setWindowText(ctrlSrcBtn, src)
+		InvalidateWindow(ctrlSrcBtn)
+	}
 	if ctrlLangBtn != 0 {
 		setWindowText(ctrlLangBtn, langName(cfg.TargetLang))
 		InvalidateWindow(ctrlLangBtn)
@@ -591,11 +629,13 @@ func translateMainText(text string) {
 	id := mainTransSeq.Add(1)
 	setEditText(ctrlTranslation, "")
 	provider := cfg.Provider
+	src := mainSrc
 	target := cfg.TargetLang
 	cfgCopy := *cfg
+	mainLastOK = false
 
 	go func() {
-		res, err := Translate(provider, text, "auto", target, &cfgCopy)
+		res, err := Translate(provider, text, src, target, &cfgCopy)
 		if mainTransSeq.Load() != id {
 			return
 		}
@@ -603,8 +643,45 @@ func translateMainText(text string) {
 			setEditText(ctrlTranslation, err.Error())
 			return
 		}
+		mainLastOK = true
 		setEditText(ctrlTranslation, res.Text)
 	}()
+}
+
+// mainRetranslate повторно переводит текст из поля ввода после смены языка или провайдера.
+func mainRetranslate() {
+	if text := strings.TrimSpace(getEditText(ctrlOriginal)); text != "" {
+		translateMainText(text)
+	}
+}
+
+// mainSwap меняет языки местами. Если перевод готов, он становится исходным текстом.
+func mainSwap() {
+	orig := getEditText(ctrlOriginal)
+	trans := getEditText(ctrlTranslation)
+	oldSrc, oldDst := mainSrc, cfg.TargetLang
+	mainSrc = oldDst
+	if oldSrc == "auto" {
+		// Язык оригинала заранее неизвестен: новый перевод берём на противоположный язык
+		if oldDst == "ru" {
+			cfg.TargetLang = "en"
+		} else {
+			cfg.TargetLang = "ru"
+		}
+	} else {
+		cfg.TargetLang = oldSrc
+	}
+	_ = SaveConfig(cfg)
+	updateSelectors()
+
+	text := orig
+	if mainLastOK && trans != "" {
+		text = trans
+		setEditText(ctrlOriginal, trans)
+	}
+	if strings.TrimSpace(text) != "" {
+		translateMainText(strings.TrimSpace(text))
+	}
 }
 
 func providerName(code string) string {
