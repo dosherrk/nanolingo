@@ -20,7 +20,7 @@ const (
 
 	// Размеры окон (клиентская область; шапка 36 px входит в высоту)
 	mainClientW = 560
-	mainClientH = 492
+	mainClientH = 436
 	setClientW  = 500
 	setClientH  = 794
 )
@@ -53,8 +53,8 @@ var (
 	settingsProvCode string
 
 	// Сетка: отступ карточек 24 px от края, внутри карточек 16 px, строки по 44 px.
-	mainCards  = []RECT{{24, 116, 536, 248}, {24, 336, 536, 468}}
-	mainInputs = []RECT{{40, 166, 520, 236}, {40, 386, 520, 456}}
+	mainCards  = []RECT{{24, 116, 536, 248}, {24, 280, 536, 412}}
+	mainInputs = []RECT{{40, 166, 520, 236}, {40, 330, 520, 400}}
 	setCards   = []RECT{{24, 116, 476, 228}, {24, 240, 476, 440}, {24, 452, 476, 608}, {24, 620, 476, 690}}
 	// Рамки полей ключей: x 216..456, высота 36
 	settingsInputs = []RECT{{216, 256, 456, 292}, {216, 300, 456, 336}, {216, 344, 456, 380}, {216, 388, 456, 424}}
@@ -163,13 +163,14 @@ func buildMainControls(parent HWND) {
 	ctrlOriginal = makeTextView(parent, "", 52, 168, 456, 66, IDC_ORIGINAL, false)
 
 	// Кнопка смены языков между карточками
-	ctrlSwapBtn = makeButton(parent, "↔", 260, 274, 40, 32, IDC_MAIN_SWAP)
+	// Узкая вкладка в зазоре между карточками: сливается с ними по цвету
+	ctrlSwapBtn = makeButton(parent, "↕", 252, 248, 56, 32, IDC_MAIN_SWAP)
 
 	// Карточка 2 (перевод): выбор языка перевода сверху слева
-	ctrlLangBtn = makeButton(parent, "", 40, 348, 200, 30, IDC_LANG_BTN)
-	ctrlTranslation = makeTextView(parent, "", 52, 388, 420, 66, IDC_TRANSLATION, true)
+	ctrlLangBtn = makeButton(parent, "", 40, 292, 200, 30, IDC_LANG_BTN)
+	ctrlTranslation = makeTextView(parent, "", 52, 332, 420, 66, IDC_TRANSLATION, true)
 	// Иконка «копировать» в правом нижнем углу карточки перевода
-	makeButton(parent, "", 484, 418, 28, 28, IDC_COPY)
+	makeButton(parent, "", 484, 362, 28, 28, IDC_COPY)
 
 	// Провайдер — в правом верхнем углу, справа от названия
 	ctrlProvBtn = makeButton(parent, providerName(cfg.Provider), 316, 46, 220, 34, IDC_PROV_BTN)

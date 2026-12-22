@@ -53,7 +53,7 @@ var Providers = []struct {
 	Name string
 	Code string
 }{
-	{"Авто (лучший доступный)", "auto"},
+	{"Авто", "auto"},
 	{"Google (без ключа)", "google"},
 	{"MyMemory (без ключа)", "mymemory"},
 	{"Yandex (по ключу)", "yandex"},

@@ -120,6 +120,7 @@ const (
 	kindSelector
 	kindCheck
 	kindIcon
+	kindSwap
 )
 
 var (
@@ -334,6 +335,8 @@ func buttonKind(id int) int {
 		return kindCheck
 	case IDC_COPY, IDC_MINI_COPY:
 		return kindIcon
+	case IDC_MAIN_SWAP:
+		return kindSwap
 	}
 	return kindSecondary
 }
@@ -362,6 +365,8 @@ func drawButton(dis *DRAWITEMSTRUCT) {
 	if kind == kindPrimary {
 		base, hover, press, border, fg = colInk, rgb(228, 228, 231), colInkSoft, 0, colOnInk
 	} else if kind == kindIcon {
+		base, hover, press, border, fg = colCard, colSoft, colPressed, 0, colText
+	} else if kind == kindSwap {
 		base, hover, press, border, fg = colCard, colSoft, colPressed, 0, colText
 	} else {
 		base, hover, press, border, fg = colCard, colSoft, colPressed, colBorder, colText
